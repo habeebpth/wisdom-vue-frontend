@@ -4,7 +4,7 @@
       <!-- Success -->
       <div v-if="result === 'success'" class="qd-done">
         <div class="qd-done-icon"><i class="fas fa-check"></i></div>
-        <h1 class="qd-title">Thank you, {{ form.name }}!</h1>
+        <h1 class="qd-title">Thank you{{ receiptName ? `, ${receiptName}` : '' }}!</h1>
         <p class="qd-sub">Your donation of <strong>₹{{ formatAmount(paidAmount) }}</strong> was received.</p>
         <p v-if="receiptNo" class="qd-ref">Receipt No: {{ receiptNo }}</p>
         <p v-if="transactionId" class="qd-ref">Reference: {{ transactionId }}</p>
@@ -30,9 +30,9 @@
           </div>
         </div>
 
-        <label for="qd-name" class="qd-label">Name</label>
+        <label for="qd-name" class="qd-label">Name <span class="qd-hint">(printed on the receipt)</span></label>
         <input id="qd-name" v-model.trim="form.name" type="text" autocomplete="name" class="qd-input"
-          placeholder="Your name" />
+          placeholder="Your name (optional if you have donated before)" />
         <p v-if="errors.name" class="qd-error">{{ errors.name }}</p>
 
         <label for="qd-mobile" class="qd-label">Phone number</label>
@@ -122,6 +122,7 @@ export default {
     const transactionId = ref('')
     const paidAmount = ref(0)
     const receiptNo = ref('')
+    const receiptName = ref('')
     const receiptUrl = ref('')
     const paidAt = ref(null)
     const receiptBusy = ref('') // '', 'download' or 'share'
@@ -142,7 +143,9 @@ export default {
       new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(amount) || 0)
 
     const validate = () => {
-      errors.name = form.name ? '' : 'Please enter your name'
+      // Optional: a number we already know uses the name saved with it. The server asks for a
+      // name only when the number is new.
+      errors.name = ''
       errors.mobile = validateMobileNumber(form.mobile, country.value, 'Phone') || ''
       errors.amount = validAmount.value ? '' : 'Please choose or enter an amount'
       return !errors.name && !errors.mobile && !errors.amount
@@ -162,7 +165,10 @@ export default {
       const fullMobile = formatMobileForDatabase(form.mobile, country.value)
 
       try {
-        const order = await createRazorpayOrder({ amount, name: form.name, mobile: fullMobile })
+        // The typed name goes on this donation's receipt, even if the number is saved under another name.
+        const order = await createRazorpayOrder({
+          amount, name: form.name, custom_receipt_name: form.name, mobile: fullMobile
+        })
 
         const razorpay = new window.Razorpay({
           key: import.meta.env.VITE_RAZORPAY_KEY_ID,
@@ -183,8 +189,13 @@ export default {
         razorpay.open()
       } catch (e) {
         processing.value = false
-        errors.payment = (e.response && e.response.data && e.response.data.message) ||
-          'Could not start the payment. Please try again.'
+        const message = e.response && e.response.data && e.response.data.message
+        // A new number needs a name: show it under the name field.
+        if (e.response && e.response.status === 422 && /name/i.test(message || '')) {
+          errors.name = message
+          return
+        }
+        errors.payment = message || 'Could not start the payment. Please try again.'
       }
     }
 
@@ -198,6 +209,7 @@ export default {
         if (!verified.success) throw new Error('verification failed')
         transactionId.value = verified.transactionId || ''
         receiptNo.value = verified.receiptNo || ''
+        receiptName.value = verified.receiptName || form.name
         receiptUrl.value = verified.receiptUrl || ''
         paidAt.value = verified.date ? new Date(verified.date) : new Date()
         paidAmount.value = amount
@@ -255,7 +267,7 @@ export default {
       const lines = [
         `Alhamdulillah, I have donated ₹${formatAmount(paidAmount.value)} to Wisdom House.`,
         '',
-        `Name: ${form.name}`,
+        `Name: ${receiptName.value || form.name}`,
         `Amount: ₹${formatAmount(paidAmount.value)}`
       ]
       if (receiptNo.value) lines.push(`Receipt No: ${receiptNo.value}`)
@@ -320,7 +332,7 @@ export default {
 
     return {
       presets, country, form, errors, processing, result, transactionId, paidAmount,
-      receiptNo, receiptBusy, receiptError, shareReceipt,
+      receiptNo, receiptName, receiptBusy, receiptError, shareReceipt,
       showCountryDropdown, countrySearch, filteredCountries, selectCountry,
       validAmount, formatAmount, donate, downloadReceipt, reset
     }
@@ -349,6 +361,7 @@ export default {
 .qd-logo { height: 2.75rem; width: auto; border-radius: 8px; }
 .qd-title { font-size: 1.35rem; font-weight: 700; color: #0f172a; line-height: 1.25; }
 .qd-sub { color: #64748b; font-size: 0.9rem; margin-top: 0.15rem; }
+.qd-hint { font-weight: 400; color: #94a3b8; }
 .qd-label { display: block; font-size: 0.85rem; font-weight: 600; color: #334155; margin: 1rem 0 0.4rem; }
 .qd-input {
   width: 100%;
