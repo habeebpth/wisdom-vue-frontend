@@ -140,6 +140,18 @@
       </dl>
     </section>
 
+    <!-- Locked until the number is verified with an OTP (SMS or WhatsApp) -->
+    <section v-else-if="!isVerified" class="contrib-card contrib-locked" aria-labelledby="locked-title">
+      <div class="locked-icon" aria-hidden="true"><i class="fas fa-lock"></i></div>
+      <div class="locked-body">
+        <p class="contrib-eyebrow" id="locked-title">Your contribution</p>
+        <p class="locked-text">See how much you have paid, your offer balance and history.</p>
+      </div>
+      <button type="button" class="locked-cta" @click="openLogin">
+        <i class="fas fa-lock" aria-hidden="true"></i> Verify with OTP
+      </button>
+    </section>
+
     <!-- About Wisdom House Section -->
     <div class="about-section">
       <div class="about-container">
@@ -158,8 +170,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
-import { getUserInfo } from '@/utils/localStorage'
-import { getUserByMobile } from '@/utils/api'
+import { getPortalMe } from '@/utils/api'
 
 export default {
   name: 'ResponsiveBanner',
@@ -273,11 +284,14 @@ export default {
       }
     })
 
-    // Fetch user statistics for the given mobile ("+91-9876543210" format)
-    const fetchUserStats = async (mobile) => {
+    const isVerified = computed(() => store.state.user.isVerified)
+    const openLogin = () => store.dispatch('user/openLogin')
+
+    // Fetch the signed-in (OTP-verified) user's totals
+    const fetchUserStats = async (verified) => {
       const requestId = ++statsRequestId
 
-      if (!mobile) {
+      if (!verified) {
         showUserStats.value = false
         userStats.value = null
         statsLoading.value = false
@@ -286,7 +300,7 @@ export default {
 
       statsLoading.value = true
       try {
-        const response = await getUserByMobile(mobile)
+        const response = await getPortalMe()
         // Ignore responses that arrive after a newer request (e.g. user changed number)
         if (requestId !== statsRequestId) return
 
@@ -307,14 +321,10 @@ export default {
       }
     }
 
-    // The store is the source of truth for the logged-in user. It is populated
-    // either from localStorage on app start or by UserInfoModal on first login,
-    // so watching it covers both cases without needing a page refresh.
-    // Fall back to localStorage in case this component mounts before App.vue
-    // has hydrated the store.
+    // The dashboard only shows after an OTP login; it reloads when that state changes.
     watch(
-      () => store.state.user.mobile || (getUserInfo() || {}).mobile || '',
-      (mobile) => fetchUserStats(mobile),
+      () => store.state.user.isVerified,
+      (verified) => fetchUserStats(verified),
       { immediate: true }
     )
 
@@ -335,7 +345,9 @@ export default {
       userStats,
       statsLoading,
       summary,
-      formatAmount
+      formatAmount,
+      isVerified,
+      openLogin
     }
   }
 }
@@ -1301,4 +1313,37 @@ export default {
     transform: translateY(0);
   }
 }
+.contrib-locked {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+}
+.locked-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4f46e5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+.locked-body { flex: 1; min-width: 12rem; }
+.locked-text { margin: 0.15rem 0 0; color: #64748b; font-size: 0.9rem; }
+.locked-cta {
+  background: #25d366;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.locked-cta:hover { background: #1ebe5b; }
 </style>

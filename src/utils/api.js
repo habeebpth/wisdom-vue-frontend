@@ -13,10 +13,44 @@ const apiClient = axios.create({
   timeout: 10000
 })
 
+// OTP login session (WhatsApp OTP). Only the dashboard and history need it.
+const AUTH_KEY = 'wisdomDonations_auth'
+
+export const getAuthSession = () => {
+  try {
+    const session = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null')
+    if (!session || !session.token) return null
+    if (session.expiresAt && new Date(session.expiresAt) <= new Date()) {
+      localStorage.removeItem(AUTH_KEY)
+      return null
+    }
+    return session
+  } catch (e) {
+    return null
+  }
+}
+
+export const saveAuthSession = (session) => {
+  localStorage.setItem(AUTH_KEY, JSON.stringify(session))
+}
+
+export const clearAuthSession = () => {
+  localStorage.removeItem(AUTH_KEY)
+}
+
+// Called when the server says the session is no longer valid (set by the store).
+let onSessionExpired = null
+export const setSessionExpiredHandler = (handler) => {
+  onSessionExpired = handler
+}
+
 // Request interceptor for API calls
 apiClient.interceptors.request.use(
   (config) => {
-    // You can add authorization headers here if needed
+    const session = getAuthSession()
+    if (session) {
+      config.headers.Authorization = `Bearer ${session.token}`
+    }
     return config
   },
   (error) => {
@@ -30,11 +64,66 @@ apiClient.interceptors.response.use(
     return response
   },
   (error) => {
-    // Handle global error response
+    // A rejected token: drop the session so the locked views ask for OTP again.
+    if (error.response && error.response.status === 401 && getAuthSession()) {
+      clearAuthSession()
+      if (onSessionExpired) onSessionExpired()
+    }
     console.error('API Error:', error.response || error.message)
     return Promise.reject(error)
   }
 )
+
+/**
+ * Sends a WhatsApp OTP to the number.
+ * @param {string} fullMobile - "+91-9876543210"
+ */
+export const sendOtp = async (fullMobile) => {
+  const response = await apiClient.post('/portal/otp/send', {
+    mobile: extractMobileNumber(fullMobile),
+    country_code: extractCountryCode(fullMobile)
+  })
+  return response.data
+}
+
+/**
+ * Verifies the OTP and stores the session.
+ * @returns {Promise<{token, expires_at, user}>}
+ */
+export const verifyOtp = async (fullMobile, otp, name = '') => {
+  const response = await apiClient.post('/portal/otp/verify', {
+    mobile: extractMobileNumber(fullMobile),
+    country_code: extractCountryCode(fullMobile),
+    otp,
+    name
+  })
+  const data = response.data
+  saveAuthSession({
+    token: data.token,
+    expiresAt: data.expires_at,
+    mobile: fullMobile,
+    name: data.user && data.user.name
+  })
+  return data
+}
+
+export const logoutPortal = async () => {
+  try {
+    if (getAuthSession()) await apiClient.post('/portal/logout')
+  } catch (e) {
+    // The local session is cleared either way.
+  } finally {
+    clearAuthSession()
+  }
+}
+
+/**
+ * The signed-in user's details and totals (dashboard). Needs an OTP session.
+ */
+export const getPortalMe = async () => {
+  const response = await apiClient.get('/portal/me')
+  return response.data
+}
 
 /**
  * Helper function to extract mobile number from full format
@@ -138,6 +227,24 @@ export const verifyPayment = async (paymentData) => {
     console.error('Failed to verify payment:', error)
     throw error
   }
+}
+
+/**
+ * Downloads a donation receipt PDF as a File, ready to save or share.
+ * The backend's /donations/receipt/{id} answers with the PDF itself, not a link.
+ * @param {string} transactionId
+ * @param {string} [fileName]
+ * @returns {Promise<File>}
+ */
+export const fetchReceiptFile = async (transactionId, fileName) => {
+  const response = await apiClient.get(`/donations/receipt/${encodeURIComponent(transactionId)}`, {
+    responseType: 'blob'
+  })
+  const blob = response.data
+  if (!blob || blob.type.indexOf('pdf') === -1) {
+    throw new Error('Receipt is not a PDF')
+  }
+  return new File([blob], fileName || `Wisdom-House-receipt-${transactionId}.pdf`, { type: 'application/pdf' })
 }
 
 /**
@@ -344,11 +451,8 @@ export const submitOffer = async (offerData) => {
  * @param {string} fullMobile - Mobile in format "+91-9876543210"
  * @returns {Promise} Promise object with payment history
  */
-export const getPaymentHistory = async (fullMobile) => {
-  if (!fullMobile) {
-    console.warn('No mobile number provided for payment history');
-    return [];
-  }
+export const getPaymentHistory = async (fullMobile = '') => {
+  if (!getAuthSession()) return [];
 
   try {
     console.log('Fetching payment history for mobile:', fullMobile);
@@ -361,7 +465,7 @@ export const getPaymentHistory = async (fullMobile) => {
     console.log('Extracted country code:', countryCode);
     
     // Option 1: Send mobile number only (if backend expects just the number)
-    const response = await apiClient.get(`/donations/history?mobile=${mobileNumber}`)
+    const response = await apiClient.get('/donations/history')
     
     // Option 2: Send mobile with country code (if backend expects both)
     // const response = await apiClient.get(`/donations/history?mobile=${mobileNumber}&country_code=${countryCode}`)
@@ -410,11 +514,8 @@ export const getPaymentHistory = async (fullMobile) => {
  * @param {string} fullMobile - Mobile in format "+91-9876543210"
  * @returns {Promise} Promise object with offer history
  */
-export const getOfferHistory = async (fullMobile) => {
-  if (!fullMobile) {
-    console.warn('No mobile number provided for offer history');
-    return [];
-  }
+export const getOfferHistory = async (fullMobile = '') => {
+  if (!getAuthSession()) return [];
 
   try {
     console.log('Fetching offer history for mobile:', fullMobile);
@@ -427,7 +528,7 @@ export const getOfferHistory = async (fullMobile) => {
     console.log('Extracted country code:', countryCode);
     
     // Option 1: Send mobile number only (if backend expects just the number)
-    const response = await apiClient.get(`/offers/history?mobile=${mobileNumber}`)
+    const response = await apiClient.get('/offers/history')
     
     // Option 2: Send mobile with country code (if backend expects both)
     // const response = await apiClient.get(`/offers/history?mobile=${mobileNumber}&country_code=${countryCode}`)
@@ -619,6 +720,8 @@ const formatCompletionDate = (year, month) => {
  * @returns {Promise} Promise object with user details
  */
 export const getUserByMobile = async (fullMobile) => {
+  // Details are only shared with the verified owner of the number.
+  if (!getAuthSession()) return null;
   if (!fullMobile) {
     console.warn('No mobile number provided for user lookup');
     return null;

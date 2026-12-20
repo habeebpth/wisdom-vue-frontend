@@ -25,7 +25,12 @@
         <nav style="display: none; @media (min-width: 768px) { display: flex; align-items: center; }">
           <router-link to="/" style="color: #4a5568; font-weight: 500; text-decoration: none; margin-right: 2rem; transition: color 0.2s;">Home</router-link>
           <router-link to="/donate" style="color: #4a5568; font-weight: 500; text-decoration: none; margin-right: 2rem; transition: color 0.2s;">Donate</router-link>
-          <router-link to="/payment-history" style="color: #4a5568; font-weight: 500; text-decoration: none; margin-right: 2rem; transition: color 0.2s;">Payment History</router-link>
+          <router-link to="/payment-history" style="color: #4a5568; font-weight: 500; text-decoration: none; margin-right: 2rem; transition: color 0.2s;">
+            <i v-if="!isVerified" class="fas fa-lock" style="font-size: 0.75rem; margin-right: 0.25rem;"></i>Payment History
+          </router-link>
+          <a href="#" @click.prevent="isVerified ? logout() : openLogin()" style="color: #4a5568; font-weight: 500; text-decoration: none; margin-right: 2rem;">
+            {{ isVerified ? 'Logout' : 'Login with OTP' }}
+          </a>
           <a 
             href="#" 
             @click.prevent="clearData" 
@@ -62,8 +67,15 @@
             @click="closeMobileMenu"
             style="color: #4a5568; font-weight: 500; text-decoration: none; padding: 0.5rem 0; margin-bottom: 0.75rem;"
           >
-            Payment History
+            <i v-if="!isVerified" class="fas fa-lock" style="font-size: 0.75rem; margin-right: 0.25rem;"></i>Payment History
           </router-link>
+          <a
+            href="#"
+            @click.prevent="closeMobileMenu(); isVerified ? logout() : openLogin()"
+            style="color: #4a5568; font-weight: 500; text-decoration: none; padding: 0.5rem 0; margin-bottom: 0.75rem;"
+          >
+            {{ isVerified ? 'Logout' : 'Login with OTP' }}
+          </a>
           <a 
             href="#" 
             @click.prevent="clearData" 
@@ -86,6 +98,7 @@ import { ref, computed } from 'vue'
 import { useStore } from 'vuex'
 import { useRouter } from 'vue-router'
 import { clearLocalStorage } from '@/utils/localStorage'
+import { logoutPortal } from '@/utils/api'
 
 export default {
   name: 'Header',
@@ -96,6 +109,13 @@ export default {
     
     const userName = computed(() => store.state.user.name)
     const hasUserInfo = computed(() => store.state.user.hasUserInfo)
+    const isVerified = computed(() => store.state.user.isVerified)
+
+    const openLogin = () => store.dispatch('user/openLogin')
+    const logout = async () => {
+      await store.dispatch('user/logout')
+      router.push('/')
+    }
     
     const toggleMobileMenu = () => {
       isMobileMenuOpen.value = !isMobileMenuOpen.value
@@ -105,15 +125,17 @@ export default {
       isMobileMenuOpen.value = false
     }
     
-    const clearData = () => {
+    const clearData = async () => {
       if (confirm('Are you sure you want to clear all your data? This cannot be undone.')) {
-        // Clear local storage
+        // Clear local storage, including the OTP session
+        await logoutPortal()
         clearLocalStorage()
         
         // Reset store state
         store.commit('user/setUserInfo', { name: '', mobile: '' })
-        store.commit('donation/resetForm')
-        store.commit('donation/setPaymentHistory', [])
+        store.commit('user/clearVerified')
+        store.commit('payment/resetForm')
+        store.commit('payment/setPaymentHistory', [])
         
         // Close mobile menu and redirect to home
         closeMobileMenu()
@@ -128,6 +150,9 @@ export default {
       isMobileMenuOpen,
       userName,
       hasUserInfo,
+      isVerified,
+      openLogin,
+      logout,
       toggleMobileMenu,
       closeMobileMenu,
       clearData
