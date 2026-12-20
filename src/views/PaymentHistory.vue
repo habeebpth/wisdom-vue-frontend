@@ -4,6 +4,22 @@
       <div class="max-w-4xl mx-auto">
         <h1 class="text-2xl font-bold text-gray-800 mb-6">Payment & Offer History</h1>
 
+        <!-- Locked until the number is verified with an OTP (SMS or WhatsApp) -->
+        <div v-if="!isVerified" class="bg-white rounded-lg shadow-md p-8 text-center">
+          <div class="w-20 h-20 rounded-full bg-indigo-50 flex items-center justify-center mx-auto mb-4">
+            <i class="fas fa-lock text-3xl text-indigo-600"></i>
+          </div>
+          <h2 class="text-xl font-semibold text-gray-800 mb-2">Your history is private</h2>
+          <p class="text-gray-600 mb-6">
+            Verify your number with a one-time code to see your donations and offers.
+          </p>
+          <button type="button" @click="openLogin"
+            class="inline-flex items-center px-5 py-3 rounded-lg font-semibold text-white bg-green-500 hover:bg-green-600">
+            <i class="fas fa-lock mr-2"></i> Verify with OTP
+          </button>
+        </div>
+
+        <template v-else>
         <!-- Tabs -->
         <div class="flex border-b border-gray-200 mb-6">
           <button @click="activeTab = 'donations'" class="px-4 py-2 border-b-2 text-sm font-medium"
@@ -162,6 +178,8 @@
           </div>
         </div>
 
+        </template>
+
         <!-- Back Button -->
         <div class="mt-6 text-center">
           <router-link to="/" class="btn bg-gray-200 hover:bg-gray-300 text-gray-700">
@@ -174,7 +192,7 @@
 </template>
 
 <script>
-import { computed, onMounted, ref, inject } from 'vue'
+import { computed, ref, inject, watch } from 'vue'
 import { useStore } from 'vuex'
 import { getReceiptUrl, getPaymentHistory, getOfferHistory } from '@/utils/api'
 
@@ -191,10 +209,9 @@ export default {
     const paymentHistory = computed(() => store.state.payment.paymentHistory)
     const offerHistory = computed(() => store.state.payment.offerHistory)
 
-    onMounted(() => {
-      // Load payment history and offer history on component mount
-      loadHistories()
-    })
+    const isVerified = computed(() => store.state.user.isVerified)
+    const openLogin = () => store.dispatch('user/openLogin')
+
 
     const loadHistories = async () => {
       console.log('Loading histories...');
@@ -202,18 +219,13 @@ export default {
       const userInfo = store.getters['user/userInfo'] // Use getter instead
       console.log('User info:', userInfo);
 
-      // Check if user has mobile number
-      if (!userInfo.mobile) {
-        console.warn('No mobile number found for user:', userInfo);
-        // You might want to show a message or redirect user to update their info
-        return;
-      }
+      if (!store.state.user.isVerified) return;
 
       try {
         showLoader('Loading your payment history...')
 
         // Use the fullMobileNumber getter or manually construct it
-        const fullMobile = userInfo.countryCode + userInfo.mobile
+        const fullMobile = store.state.user.verifiedMobile
         console.log('Full mobile number for API:', fullMobile);
 
         // Call API functions with better error handling
@@ -343,8 +355,15 @@ export default {
       }
     }
 
+    // History is only loaded for a verified number; it loads as soon as the OTP login succeeds.
+    watch(isVerified, (verified) => {
+      if (verified) loadHistories()
+    }, { immediate: true })
+
     return {
       activeTab,
+      isVerified,
+      openLogin,
       paymentHistory,
       offerHistory,
       formatDate,

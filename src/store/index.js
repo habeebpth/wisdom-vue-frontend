@@ -1,22 +1,56 @@
 import { createStore } from 'vuex'
 import { saveUserInfo, savePaymentHistory, getPaymentHistory, getOfferHistory as getLocalOfferHistory, saveOfferHistory } from '@/utils/localStorage'
-import { getPaymentHistory as fetchServerPaymentHistory, getOfferHistory as fetchServerOfferHistory } from '@/utils/api'
+import {
+  getPaymentHistory as fetchServerPaymentHistory,
+  getOfferHistory as fetchServerOfferHistory,
+  getAuthSession,
+  logoutPortal,
+  setSessionExpiredHandler
+} from '@/utils/api'
+
+const initialSession = getAuthSession()
 
 // Create a new store instance
-export default createStore({
+const store = createStore({
   modules: {
     user: {
       namespaced: true,
       state: () => ({
         name: '',
         mobile: '', // Always store with country code like "+91-9876543210"
-        hasUserInfo: false
+        hasUserInfo: false,
+        // WhatsApp OTP session: unlocks the dashboard and the history
+        isVerified: !!initialSession,
+        verifiedMobile: initialSession ? initialSession.mobile : '',
+        showLoginModal: false
       }),
       mutations: {
+        setVerified(state, { mobile }) {
+          state.isVerified = true
+          state.verifiedMobile = mobile
+        },
+        clearVerified(state) {
+          state.isVerified = false
+          state.verifiedMobile = ''
+        },
+        setLoginModal(state, open) {
+          state.showLoginModal = open
+        },
         setUserInfo(state, { name, mobile }) {
           state.name = name
           state.mobile = mobile // Should be in format "+91-9876543210"
           state.hasUserInfo = !!(name && name.trim())
+        }
+      },
+      actions: {
+        openLogin({ commit }) {
+          commit('setLoginModal', true)
+        },
+        async logout({ commit }) {
+          await logoutPortal()
+          commit('clearVerified')
+          commit('payment/setPaymentHistory', [], { root: true })
+          commit('payment/setOfferHistory', [], { root: true })
         }
       },
       getters: {
@@ -253,3 +287,8 @@ export default createStore({
     }
   }
 })
+
+// The server rejected the token (expired or revoked): lock the views again.
+setSessionExpiredHandler(() => store.commit('user/clearVerified'))
+
+export default store

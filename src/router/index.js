@@ -4,6 +4,7 @@ import DonateForm from '@/views/DonateForm.vue'
 import OfferForm from '@/views/OfferForm.vue'
 import PaymentResponse from '@/views/PaymentResponse.vue'
 import PaymentHistory from '@/views/PaymentHistory.vue'
+import QuickDonate from '@/views/QuickDonate.vue'
 import store from '@/store'
 
 const routes = [
@@ -16,6 +17,13 @@ const routes = [
     path: '/donate',
     name: 'Donate',
     component: DonateForm
+  },
+  {
+    // Public link: name, phone and amount, then pay. No login, no details modal.
+    path: '/donate-now',
+    name: 'QuickDonate',
+    component: QuickDonate,
+    meta: { public: true }
   },
   {
     path: '/offer',
@@ -55,7 +63,7 @@ const router = createRouter({
 // Global navigation guard
 router.beforeEach((to, from, next) => {
   // If user doesn't have info and trying to navigate away from home
-  if (!store.state.user.hasUserInfo && to.name !== 'Home') {
+  if (!store.state.user.hasUserInfo && to.name !== 'Home' && !to.meta.public) {
     // Redirect to home with a query parameter indicating they need to enter info
     next({ name: 'Home', query: { showUserInfoModal: 'true' } })
   } else {

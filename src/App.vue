@@ -9,6 +9,7 @@
       </template>
     </router-view>
     <UserInfoModal v-if="showUserInfoModal" />
+    <OtpLoginModal v-if="showLoginModal" />
     <PwaInstallPrompt />
     <Preloader :show="showPreloader" :message="preloaderMessage" />
   </div>
@@ -18,7 +19,9 @@
 import { computed, onMounted, ref, provide } from 'vue'
 import { useStore } from 'vuex'
 import Header from '@/components/Header.vue'
+import { useRoute } from 'vue-router'
 import UserInfoModal from '@/components/UserInfoModal.vue'
+import OtpLoginModal from '@/components/OtpLoginModal.vue'
 import PwaInstallPrompt from '@/components/PwaInstallPrompt.vue'
 import Preloader from '@/components/Preloader.vue'
 import { getUserInfo } from '@/utils/localStorage'
@@ -28,12 +31,17 @@ export default {
   components: {
     Header,
     UserInfoModal,
+    OtpLoginModal,
     PwaInstallPrompt,
     Preloader
   },
   setup() {
     const store = useStore()
-    const showUserInfoModal = computed(() => !store.state.user.hasUserInfo)
+    const route = useRoute()
+    // Public pages (the quick donate link) never ask for details up front.
+    const showUserInfoModal = computed(() =>
+      !store.state.user.hasUserInfo && !route.meta.public && !store.state.user.showLoginModal)
+    const showLoginModal = computed(() => store.state.user.showLoginModal)
     
     // Preloader state
     const showPreloader = ref(false)
@@ -94,6 +102,7 @@ export default {
 
     return {
       showUserInfoModal,
+      showLoginModal,
       showPreloader,
       preloaderMessage
     }
