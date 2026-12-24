@@ -140,6 +140,16 @@ export const checkWhatsAppVerify = async (requestId, fullMobile) => {
   return response.data
 }
 
+/**
+ * Opens the login link from our WhatsApp reply and stores the session.
+ * @returns {Promise<{token, expires_at, user, mobile}>} mobile as "+91-9876543210"
+ */
+export const openLoginLink = async (token) => {
+  const response = await apiClient.post('/portal/whatsapp/link', { token })
+  storeLogin(response.data, response.data.mobile)
+  return response.data
+}
+
 export const logoutPortal = async () => {
   try {
     if (getAuthSession()) await apiClient.post('/portal/logout')
