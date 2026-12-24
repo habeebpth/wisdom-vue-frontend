@@ -97,14 +97,47 @@ export const verifyOtp = async (fullMobile, otp, name = '') => {
     otp,
     name
   })
-  const data = response.data
-  saveAuthSession({
-    token: data.token,
-    expiresAt: data.expires_at,
-    mobile: fullMobile,
-    name: data.user && data.user.name
+  storeLogin(response.data, fullMobile)
+  return response.data
+}
+
+const storeLogin = (data, fullMobile) => saveAuthSession({
+  token: data.token,
+  expiresAt: data.expires_at,
+  mobile: fullMobile,
+  name: data.user && data.user.name
+})
+
+/**
+ * Whether "Verify with WhatsApp" is switched on (Admin > Settings > OTP Settings).
+ * @returns {Promise<{whatsapp_verify: boolean}>}
+ */
+export const getLoginOptions = async () => {
+  const response = await apiClient.get('/portal/login-options')
+  return response.data
+}
+
+/**
+ * Starts "Verify with WhatsApp": the message the person must send us from this number.
+ * @returns {Promise<{request_id, code, number, message, expires_in}>}
+ */
+export const startWhatsAppVerify = async (fullMobile, name = '') => {
+  const response = await apiClient.post('/portal/whatsapp/start', {
+    mobile: extractMobileNumber(fullMobile),
+    country_code: extractCountryCode(fullMobile),
+    name
   })
-  return data
+  return response.data
+}
+
+/**
+ * Asks whether the message has arrived; stores the session once it has.
+ * @returns {Promise<{status: 'pending'|'expired'|'verified', user?}>}
+ */
+export const checkWhatsAppVerify = async (requestId, fullMobile) => {
+  const response = await apiClient.post('/portal/whatsapp/check', { request_id: requestId })
+  if (response.data.status === 'verified') storeLogin(response.data, fullMobile)
+  return response.data
 }
 
 export const logoutPortal = async () => {

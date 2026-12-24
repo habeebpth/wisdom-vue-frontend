@@ -25,6 +25,7 @@ import OtpLoginModal from '@/components/OtpLoginModal.vue'
 import PwaInstallPrompt from '@/components/PwaInstallPrompt.vue'
 import Preloader from '@/components/Preloader.vue'
 import { getUserInfo } from '@/utils/localStorage'
+import { getPendingWhatsApp } from '@/utils/pendingWhatsApp'
 
 export default {
   name: 'App',
@@ -98,6 +99,8 @@ export default {
       if (userInfo && userInfo.name) {
         store.commit('user/setUserInfo', userInfo)
       }
+      // Back from WhatsApp after the phone reloaded the page: carry on with that login.
+      if (getPendingWhatsApp()) store.commit('user/setLoginModal', true)
     })
 
     return {

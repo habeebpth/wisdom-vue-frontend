@@ -5,12 +5,19 @@
         <i class="fas fa-times"></i>
       </button>
 
-      <div class="otp-badge" aria-hidden="true"><i class="fas fa-mobile-alt"></i></div>
+      <div class="otp-badge" aria-hidden="true">
+        <i :class="step === 'whatsapp' ? 'fab fa-whatsapp' : 'fas fa-mobile-alt'"></i>
+      </div>
       <h2 id="otp-title" class="otp-title">
-        {{ step === 'phone' ? 'Verify your number' : 'Enter the code' }}
+        {{ titles[step] }}
       </h2>
       <p class="otp-sub" v-if="step === 'phone'">
-        To see your contributions and history, we'll send a one-time code to your phone.
+        <template v-if="whatsappOffered">To see your contributions and history, please verify your mobile number.</template>
+        <template v-else>To see your contributions and history, we'll send a one-time code to your phone.</template>
+      </p>
+      <p class="otp-sub" v-else-if="step === 'whatsapp'">
+        Send the ready-made message from <strong>+{{ country.code }} {{ mobile }}</strong>, then come back to this page.
+        <button type="button" class="otp-link" @click="changeNumber">Change</button>
       </p>
       <p class="otp-sub" v-else>
         We sent a {{ codeLength }}-digit code to <strong>+{{ country.code }} {{ mobile }}</strong> {{ channel === 'sms' ? 'by SMS' : 'on WhatsApp' }}.
@@ -50,7 +57,45 @@
           <i v-if="loading" class="fas fa-spinner fa-spin mr-2"></i>
           Send code
         </button>
+        <template v-if="whatsappOffered">
+          <div class="otp-or"><span>or</span></div>
+          <button type="button" class="otp-secondary" :disabled="loading || waLoading" @click="startWhatsApp">
+            <i :class="waLoading ? 'fas fa-spinner fa-spin' : 'fab fa-whatsapp'" class="mr-2"></i>
+            Verify with WhatsApp
+          </button>
+        </template>
       </form>
+
+      <!-- Step 2, WhatsApp: the person sends us the message -->
+      <div v-else-if="step === 'whatsapp'">
+        <template v-if="!waExpired">
+          <!-- Must reach us unchanged, so page translation leaves it alone. -->
+          <p class="otp-message notranslate" translate="no">{{ wa.message }}</p>
+          <a class="otp-primary otp-button-link" :href="waLinks.open" :target="waTarget" rel="noopener">
+            <i class="fab fa-whatsapp mr-2"></i>Open WhatsApp
+          </a>
+          <a v-if="waLinks.business" class="otp-secondary otp-button-link" :href="waLinks.business">
+            Use WhatsApp Business
+          </a>
+          <p class="otp-waiting" role="status">
+            <i class="fas fa-spinner fa-spin mr-2" aria-hidden="true"></i>Waiting for your message…
+          </p>
+          <p class="otp-help">
+            WhatsApp did not open?
+            <a v-if="waLinks.web !== waLinks.open" class="otp-link" :href="waLinks.web" target="_blank" rel="noopener">Try this link</a>
+            <span v-if="waLinks.web !== waLinks.open"> or send</span><span v-else>Send</span>
+            the message above to <strong class="notranslate" translate="no">+{{ wa.number }}</strong>.
+          </p>
+        </template>
+        <template v-else>
+          <p class="otp-error">This request has expired. Please start again.</p>
+          <button type="button" class="otp-primary" :disabled="waLoading" @click="startWhatsApp">
+            <i v-if="waLoading" class="fas fa-spinner fa-spin mr-2"></i>
+            Try again
+          </button>
+        </template>
+        <p v-if="error" class="otp-error">{{ error }}</p>
+      </div>
 
       <!-- Step 2: code -->
       <form v-else @submit.prevent="confirmCode">
@@ -76,7 +121,9 @@
 <script>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useStore } from 'vuex'
-import { sendOtp, verifyOtp } from '@/utils/api'
+import { sendOtp, verifyOtp, getLoginOptions, startWhatsAppVerify, checkWhatsAppVerify } from '@/utils/api'
+import { devicePlatform, whatsappLinks } from '@/utils/whatsapp'
+import { getPendingWhatsApp, savePendingWhatsApp, clearPendingWhatsApp } from '@/utils/pendingWhatsApp'
 import {
   validateMobileNumber,
   searchCountries,
@@ -91,8 +138,12 @@ export default {
   setup(props, { emit }) {
     const store = useStore()
 
+    // Set when the phone dropped this page from memory while WhatsApp was open.
+    const pending = getPendingWhatsApp()
+
     const step = ref('phone')
-    const parsed = parseStoredMobileForDisplay(store.state.user.mobile)
+    const titles = { phone: 'Verify your number', code: 'Enter the code', whatsapp: 'Send us a message on WhatsApp' }
+    const parsed = parseStoredMobileForDisplay(pending ? pending.fullMobile : store.state.user.mobile)
     const country = ref(parsed.country)
     const mobile = ref(parsed.mobileNumber)
     const code = ref('')
@@ -160,18 +211,106 @@ export default {
       }
     }
 
+    const finishLogin = (data, verifiedMobile) => {
+      const name = store.state.user.name || (data.user && data.user.name) || ''
+      const userData = { name, mobile: verifiedMobile }
+      saveUserInfo(userData)
+      store.commit('user/setUserInfo', userData)
+      store.commit('user/setVerified', { mobile: verifiedMobile })
+      emit('verified')
+      close()
+    }
+
+    // --- Verify with WhatsApp ---
+    const whatsappOffered = ref(false)
+    const wa = ref(null)
+    const waLoading = ref(false)
+    const waExpired = ref(false)
+    const waLinks = computed(() => (wa.value ? whatsappLinks(wa.value.number, wa.value.message) : {}))
+    const waTarget = devicePlatform() === 'desktop' ? '_blank' : null
+    const POLL_MS = 3000
+    let pollTimer = null
+    let checking = false
+
+    const stopPolling = () => clearTimeout(pollTimer)
+
+    const waitForMessage = (request) => {
+      wa.value = request
+      waExpired.value = false
+      step.value = 'whatsapp'
+      stopPolling()
+      pollTimer = setTimeout(checkMessage, POLL_MS)
+    }
+
+    const checkMessage = async () => {
+      stopPolling()
+      // While WhatsApp is in front an answer could be lost; onVisible asks again on return.
+      if (checking || document.hidden || !wa.value || waExpired.value) return
+
+      const request = wa.value
+      checking = true
+      try {
+        const data = await checkWhatsAppVerify(request.request_id, request.fullMobile)
+        if (data.status === 'verified') {
+          clearPendingWhatsApp()
+          // Closed or changed meanwhile: the number is verified all the same.
+          wa.value = null
+          finishLogin(data, request.fullMobile)
+          return
+        }
+        if (data.status === 'expired' && wa.value === request) {
+          waExpired.value = true
+          clearPendingWhatsApp()
+        }
+      } catch (e) {
+        // No connection for a moment: the next round tries again.
+      } finally {
+        checking = false
+      }
+      if (wa.value && !waExpired.value) pollTimer = setTimeout(checkMessage, POLL_MS)
+    }
+
+    const onVisible = () => {
+      if (!document.hidden) checkMessage()
+    }
+
+    const startWhatsApp = async () => {
+      error.value = ''
+      const invalid = validateMobileNumber(mobile.value, country.value, 'Mobile')
+      if (invalid) {
+        error.value = invalid
+        return
+      }
+
+      waLoading.value = true
+      try {
+        const number = fullMobile()
+        const data = await startWhatsAppVerify(number, store.state.user.name || '')
+        const request = { ...data, fullMobile: number, expiresAt: Date.now() + data.expires_in * 1000 }
+        savePendingWhatsApp(request)
+        waitForMessage(request)
+        // On phones, straight to WhatsApp. Browsers block new tabs opened after a wait, so on a
+        // computer the button on the next screen does it.
+        if (devicePlatform() !== 'desktop') window.location.href = waLinks.value.open
+      } catch (e) {
+        error.value = messageFrom(e, 'Could not start WhatsApp verification. Please try again.')
+      } finally {
+        waLoading.value = false
+      }
+    }
+
+    const cancelWhatsApp = () => {
+      stopPolling()
+      wa.value = null
+      clearPendingWhatsApp()
+    }
+
     const confirmCode = async () => {
       error.value = ''
       loading.value = true
       try {
         const data = await verifyOtp(fullMobile(), code.value.trim(), store.state.user.name || '')
-        const name = store.state.user.name || (data.user && data.user.name) || ''
-        const userData = { name, mobile: fullMobile() }
-        saveUserInfo(userData)
-        store.commit('user/setUserInfo', userData)
-        store.commit('user/setVerified', { mobile: fullMobile() })
-        emit('verified')
-        close()
+        finishLogin(data, fullMobile())
       } catch (e) {
         error.value = messageFrom(e, 'Verification failed. Please try again.')
         if (e.response && e.response.data && ['expired', 'locked'].includes(e.response.data.status)) {
@@ -183,12 +322,14 @@ export default {
     }
 
     const changeNumber = () => {
+      cancelWhatsApp()
       step.value = 'phone'
       error.value = ''
       debugOtp.value = ''
     }
 
     const close = () => {
+      cancelWhatsApp()
       store.commit('user/setLoginModal', false)
       emit('close')
     }
@@ -197,16 +338,31 @@ export default {
       if (e.key === 'Escape') close()
     }
 
-    onMounted(() => document.addEventListener('keydown', onKey))
+    onMounted(async () => {
+      document.addEventListener('keydown', onKey)
+      document.addEventListener('visibilitychange', onVisible)
+      if (pending) {
+        waitForMessage(pending)
+        checkMessage()
+      }
+      try {
+        whatsappOffered.value = !!(await getLoginOptions()).whatsapp_verify
+      } catch (e) {
+        // The code login still works without it.
+      }
+    })
     onUnmounted(() => {
       clearInterval(timer)
+      stopPolling()
       document.removeEventListener('keydown', onKey)
+      document.removeEventListener('visibilitychange', onVisible)
     })
 
     return {
-      step, country, mobile, code, codeLength, error, loading, debugOtp, channel, resendIn, codeInput,
+      step, titles, country, mobile, code, codeLength, error, loading, debugOtp, channel, resendIn, codeInput,
       showCountryDropdown, countrySearch, filteredCountries, selectCountry,
-      requestCode, confirmCode, changeNumber, close
+      requestCode, confirmCode, changeNumber, close,
+      whatsappOffered, wa, waLinks, waTarget, waLoading, waExpired, startWhatsApp
     }
   }
 }
@@ -258,7 +414,7 @@ export default {
 .otp-sub { color: #475569; font-size: 0.9rem; margin-bottom: 1.25rem; }
 .otp-link { color: #2563eb; font-weight: 600; margin-left: 0.25rem; }
 .otp-link:disabled { opacity: 0.6; }
-.otp-error { margin-top: 0.5rem; color: #dc2626; font-size: 0.875rem; }
+.otp-error { overflow-wrap: anywhere; margin-top: 0.5rem; color: #dc2626; font-size: 0.875rem; }
 .otp-debug { margin-top: 0.5rem; color: #92400e; background: #fef3c7; font-size: 0.8rem; padding: 0.35rem 0.5rem; border-radius: 6px; }
 .otp-primary {
   margin-top: 1.25rem;
@@ -272,6 +428,25 @@ export default {
 }
 .otp-primary:hover:not(:disabled) { background: #1ebe5b; }
 .otp-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+.otp-secondary {
+  width: 100%;
+  border: 1.5px solid #25d366;
+  color: #128c4a;
+  background: #fff;
+  font-weight: 600;
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  transition: background 0.2s;
+}
+.otp-secondary:hover:not(:disabled) { background: #f0fdf4; }
+.otp-secondary:disabled { opacity: 0.6; cursor: not-allowed; }
+.otp-button-link { display: block; text-align: center; }
+.otp-button-link + .otp-button-link { margin-top: 0.6rem; }
+.otp-or { display: flex; align-items: center; gap: 0.75rem; margin: 0.9rem 0; color: #64748b; font-size: 0.8rem; }
+.otp-or::before, .otp-or::after { content: ''; flex: 1; border-top: 1px solid #e2e8f0; }
+.otp-message { background: #e8f9ee; color: #0f172a; border-radius: 10px; padding: 0.75rem 0.9rem; font-size: 0.95rem; overflow-wrap: anywhere; }
+.otp-waiting { margin-top: 1rem; text-align: center; color: #475569; font-size: 0.9rem; }
+.otp-help { margin-top: 0.75rem; text-align: center; color: #64748b; font-size: 0.8rem; }
 .otp-code-input { font-size: 1.5rem; letter-spacing: 0.5em; text-align: center; padding: 0.65rem 1rem; }
 .otp-resend { margin-top: 0.85rem; text-align: center; font-size: 0.85rem; color: #64748b; }
 </style>
