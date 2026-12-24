@@ -1,9 +1,7 @@
 <template>
-  <div
-    style="position: fixed; inset: 0; background-color: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 0 1rem;">
-    <div
-      style="background-color: white; border-radius: 0.5rem; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04); max-width: 28rem; width: 100%; padding: 1.5rem; animation: fadeIn 0.3s ease-in-out;">
-      <h2 style="font-size: 1.5rem; font-weight: 700; color: #1f2937; margin-bottom: 1rem;">Welcome to Wisdom Donations
+  <div class="welcome-overlay">
+    <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <h2 id="welcome-title" style="font-size: 1.5rem; font-weight: 700; color: #1f2937; margin-bottom: 1rem;">Welcome to Wisdom Donations
       </h2>
       <p style="color: #4b5563; margin-bottom: 1.5rem;">
         Please provide your information to continue. This will help us personalize your experience.
@@ -30,7 +28,7 @@
 
               <!-- Country Dropdown -->
               <div v-if="showCountryDropdown"
-                class="absolute top-full left-0 z-50 w-80 max-h-60 overflow-y-auto bg-white border border-gray-300 rounded-md shadow-lg">
+                class="country-dropdown absolute top-full left-0 z-50 w-80 max-h-60 overflow-y-auto bg-white border border-gray-300 rounded-md shadow-lg">
                 <div class="p-2">
                   <input v-model="countrySearch" type="text" placeholder="Search countries..."
                     class="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -209,6 +207,67 @@ export default {
 </script>
 
 <style scoped>
+.welcome-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000; /* above the Donate / Offer bar */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1rem;
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+.welcome-card {
+  width: 100%;
+  max-width: 28rem;
+  padding: 1.5rem;
+  border-radius: 0.5rem;
+  background-color: white;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  animation: fadeIn 0.3s ease-in-out;
+}
+
+/* Phones: a sheet from the bottom of the screen. */
+@media (max-width: 640px) {
+  .welcome-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .welcome-card {
+    max-width: none;
+    max-height: 100%;
+    overflow-y: auto;
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+    border-radius: 1.25rem 1.25rem 0 0;
+    animation: slideUp 0.3s ease-out;
+  }
+
+  /* No room below the field: the country list opens upwards. */
+  .country-dropdown {
+    top: auto;
+    bottom: 100%;
+    max-width: calc(100vw - 3rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-card {
+    animation: none;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
+}
+
 .animate-fadeIn {
   animation: fadeIn 0.3s ease-in-out;
 }
