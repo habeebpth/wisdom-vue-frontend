@@ -12,7 +12,8 @@
         {{ titles[step] }}
       </h2>
       <p class="otp-sub" v-if="step === 'phone'">
-        <template v-if="whatsappOffered">To see your contributions and history, please verify your mobile number.</template>
+        <template v-if="!isIndian">To see your contributions and history, please verify your number with WhatsApp.</template>
+        <template v-else-if="whatsappOffered">To see your contributions and history, please verify your mobile number.</template>
         <template v-else>To see your contributions and history, we'll send a one-time code to your phone.</template>
       </p>
       <p class="otp-sub" v-else-if="step === 'whatsapp'">
@@ -25,7 +26,7 @@
       </p>
 
       <!-- Step 1: phone -->
-      <form v-if="step === 'phone'" @submit.prevent="requestCode">
+      <form v-if="step === 'phone'" @submit.prevent="isIndian ? requestCode() : startWhatsApp()">
         <label for="otp-mobile" class="form-label">Mobile number</label>
         <div class="flex">
           <div class="relative otp-country">
@@ -53,17 +54,27 @@
             class="flex-1 form-input rounded-l-none" placeholder="Mobile number" required />
         </div>
         <p v-if="error" class="otp-error">{{ error }}</p>
-        <button type="submit" class="otp-primary" :disabled="loading">
-          <i v-if="loading" class="fas fa-spinner fa-spin mr-2"></i>
-          Send code
-        </button>
-        <template v-if="whatsappOffered">
-          <div class="otp-or"><span>or</span></div>
-          <button type="button" class="otp-secondary" :disabled="loading || waLoading" @click="startWhatsApp">
-            <i :class="waLoading ? 'fas fa-spinner fa-spin' : 'fab fa-whatsapp'" class="mr-2"></i>
-            Verify with WhatsApp
+        <!-- Codes are for Indian numbers only; everyone else verifies with WhatsApp. -->
+        <template v-if="isIndian">
+          <button type="submit" class="otp-primary" :disabled="loading">
+            <i v-if="loading" class="fas fa-spinner fa-spin mr-2"></i>
+            Send code
           </button>
+          <template v-if="whatsappOffered">
+            <div class="otp-or"><span>or</span></div>
+            <button type="button" class="otp-secondary" :disabled="loading || waLoading" @click="startWhatsApp">
+              <i :class="waLoading ? 'fas fa-spinner fa-spin' : 'fab fa-whatsapp'" class="mr-2"></i>
+              Verify with WhatsApp
+            </button>
+          </template>
         </template>
+        <p v-else-if="whatsappOffered === false" class="otp-notice" role="status">
+          Login for numbers outside India is not available right now. Please try again later.
+        </p>
+        <button v-else type="submit" class="otp-primary" :disabled="waLoading">
+          <i :class="waLoading ? 'fas fa-spinner fa-spin' : 'fab fa-whatsapp'" class="mr-2"></i>
+          Verify with WhatsApp
+        </button>
       </form>
 
       <!-- Step 2, WhatsApp: the person sends us the message -->
@@ -161,9 +172,12 @@ export default {
     const filteredCountries = computed(() => searchCountries(countrySearch.value))
     const selectCountry = (c) => {
       country.value = c
+      error.value = ''
       showCountryDropdown.value = false
       countrySearch.value = ''
     }
+
+    const isIndian = computed(() => String(country.value.code) === '91')
 
     const fullMobile = () => formatMobileForDatabase(mobile.value, country.value)
 
@@ -180,6 +194,7 @@ export default {
       (e.response && e.response.data && e.response.data.message) || fallback
 
     const requestCode = async () => {
+      if (loading.value) return
       error.value = ''
       const invalid = validateMobileNumber(mobile.value, country.value, 'Mobile')
       if (invalid) {
@@ -222,7 +237,8 @@ export default {
     }
 
     // --- Verify with WhatsApp ---
-    const whatsappOffered = ref(false)
+    // null until the server has answered (or if it could not be asked).
+    const whatsappOffered = ref(null)
     const wa = ref(null)
     const waLoading = ref(false)
     const waExpired = ref(false)
@@ -275,6 +291,8 @@ export default {
     }
 
     const startWhatsApp = async () => {
+      // The Enter key can submit while the button is not shown.
+      if (waLoading.value || (!isIndian.value && whatsappOffered.value === false)) return
       error.value = ''
       const invalid = validateMobileNumber(mobile.value, country.value, 'Mobile')
       if (invalid) {
@@ -359,7 +377,7 @@ export default {
     })
 
     return {
-      step, titles, country, mobile, code, codeLength, error, loading, debugOtp, channel, resendIn, codeInput,
+      step, titles, country, isIndian, mobile, code, codeLength, error, loading, debugOtp, channel, resendIn, codeInput,
       showCountryDropdown, countrySearch, filteredCountries, selectCountry,
       requestCode, confirmCode, changeNumber, close,
       whatsappOffered, wa, waLinks, waTarget, waLoading, waExpired, startWhatsApp
@@ -415,6 +433,7 @@ export default {
 .otp-link { color: #2563eb; font-weight: 600; margin-left: 0.25rem; }
 .otp-link:disabled { opacity: 0.6; }
 .otp-error { overflow-wrap: anywhere; margin-top: 0.5rem; color: #dc2626; font-size: 0.875rem; }
+.otp-notice { margin-top: 1.25rem; color: #92400e; background: #fef3c7; font-size: 0.875rem; padding: 0.65rem 0.8rem; border-radius: 10px; }
 .otp-debug { margin-top: 0.5rem; color: #92400e; background: #fef3c7; font-size: 0.8rem; padding: 0.35rem 0.5rem; border-radius: 6px; }
 .otp-primary {
   margin-top: 1.25rem;
