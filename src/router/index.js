@@ -5,6 +5,7 @@ import OfferForm from '@/views/OfferForm.vue'
 import PaymentResponse from '@/views/PaymentResponse.vue'
 import PaymentHistory from '@/views/PaymentHistory.vue'
 import QuickDonate from '@/views/QuickDonate.vue'
+import LoginLink from '@/views/LoginLink.vue'
 import store from '@/store'
 
 const routes = [
@@ -23,6 +24,13 @@ const routes = [
     path: '/donate-now',
     name: 'QuickDonate',
     component: QuickDonate,
+    meta: { public: true }
+  },
+  {
+    // The link in our WhatsApp reply: /login#token
+    path: '/login',
+    name: 'LoginLink',
+    component: LoginLink,
     meta: { public: true }
   },
   {
